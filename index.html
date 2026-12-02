@@ -1,0 +1,700 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Sistema de Control de Asistencias</title>
+  <!-- Tailwind CSS para diseño moderno y responsive -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Librería QRCode.js para generar el código QR dinámico -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <!-- Librería SheetJS para exportar a Excel -->
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+</head>
+<body class="bg-slate-50 text-slate-800 font-sans min-h-screen">
+
+  <!-- Navegación Superior -->
+  <header class="bg-indigo-700 text-white shadow-md sticky top-0 z-40">
+    <div class="max-w-6xl mx-auto px-4 h-16 flex items-center justify-between">
+      <div class="flex items-center space-x-2">
+        <i data-lucide="check-circle" class="w-6 h-6 text-emerald-300"></i>
+        <h1 class="text-xl font-bold tracking-tight">Control Asistencias</h1>
+      </div>
+      <nav class="flex space-x-2 text-sm font-medium">
+        <button onclick="cambiarVista('registro')" id="btn-nav-registro" class="px-3 py-1.5 rounded-lg bg-indigo-800 text-white hover:bg-indigo-900 transition">
+          Formulario
+        </button>
+        <button onclick="cambiarVista('supervisor')" id="btn-nav-supervisor" class="px-3 py-1.5 rounded-lg hover:bg-indigo-600 transition">
+          Supervisor
+        </button>
+        <button onclick="cambiarVista('configuracion')" id="btn-nav-config" class="px-3 py-1.5 rounded-lg hover:bg-indigo-600 transition">
+          Configuración
+        </button>
+      </nav>
+    </div>
+  </header>
+
+  <!-- Contenedor Principal -->
+  <main class="max-w-6xl mx-auto px-4 py-8">
+
+    <!-- ========================================== -->
+    <!-- 1. VISTA: FORMULARIO DE REGISTRO (EMPLEADO) -->
+    <!-- ========================================== -->
+    <section id="vista-registro" class="max-w-md mx-auto">
+      <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
+        <div class="text-center mb-6">
+          <div class="w-12 h-12 bg-indigo-100 text-indigo-600 rounded-full flex items-center justify-center mx-auto mb-2">
+            <i data-lucide="clipboard-check" class="w-6 h-6"></i>
+          </div>
+          <h2 class="text-2xl font-bold text-slate-900">Confirmar Asistencia</h2>
+          <p class="text-sm text-slate-500 mt-1">Ingresa tus datos para registrar la jornada</p>
+        </div>
+
+        <!-- Alerta de ya registrado hoy -->
+        <div id="alerta-ya-registrado" class="hidden bg-amber-50 border border-amber-200 text-amber-800 rounded-xl p-4 mb-5 text-sm flex items-start space-x-2">
+          <i data-lucide="alert-triangle" class="w-5 h-5 flex-shrink-0 text-amber-600"></i>
+          <span>Ya registraste tu asistencia el día de hoy con este dispositivo o DNI.</span>
+        </div>
+
+        <form id="form-asistencia" onsubmit="guardarAsistencia(event)" class="space-y-4">
+          <div>
+            <label class="block text-xs font-semibold uppercase text-slate-600 mb-1">Nombre y Apellido</label>
+            <input type="text" id="input-nombre" required placeholder="Ej. Juan Pérez"
+              class="w-full px-4 py-2.5 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-900">
+          </div>
+
+          <div>
+            <label class="block text-xs font-semibold uppercase text-slate-600 mb-1">DNI</label>
+            <input type="number" id="input-dni" required placeholder="Sin puntos ni espacios"
+              class="w-full px-4 py-2.5 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-900">
+          </div>
+
+          <div>
+            <label class="block text-xs font-semibold uppercase text-slate-600 mb-1">Celular</label>
+            <input type="tel" id="input-celular" required placeholder="Ej. 1123456789"
+              class="w-full px-4 py-2.5 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-900">
+          </div>
+
+          <div>
+            <label class="block text-xs font-semibold uppercase text-slate-600 mb-1">Grupo</label>
+            <select id="select-grupo" required
+              class="w-full px-4 py-2.5 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-900 capitalize">
+              <!-- Opciones dinámicas inyectadas por JS -->
+            </select>
+          </div>
+
+          <button type="submit" id="btn-submit-registro"
+            class="w-full py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold rounded-xl shadow-md transition duration-200">
+            Confirmar Asistencia
+          </button>
+        </form>
+
+        <div id="mensaje-exito" class="hidden text-center py-8">
+          <div class="w-16 h-16 bg-emerald-100 text-emerald-600 rounded-full flex items-center justify-center mx-auto mb-3">
+            <i data-lucide="check" class="w-8 h-8"></i>
+          </div>
+          <h3 class="text-xl font-bold text-slate-900">¡Registro Exitoso!</h3>
+          <p class="text-sm text-slate-500 mt-1">Tu asistencia quedó confirmada correctamente.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ========================================== -->
+    <!-- 2. VISTA: PANEL SUPERVISOR                 -->
+    <!-- ========================================== -->
+    <section id="vista-supervisor" class="hidden space-y-6">
+
+      <!-- Modal de Bloqueo por PIN Supervisor -->
+      <div id="modal-pin-supervisor" class="max-w-sm mx-auto bg-white rounded-2xl shadow border border-slate-200 p-6 text-center">
+        <i data-lucide="lock" class="w-10 h-10 text-indigo-600 mx-auto mb-3"></i>
+        <h3 class="text-lg font-bold text-slate-900 mb-1">Acceso Supervisor</h3>
+        <p class="text-xs text-slate-500 mb-4">Ingresa la contraseña para gestionar las asistencias</p>
+        <input type="password" id="input-pin-supervisor" maxlength="20" placeholder="Contraseña..."
+          class="w-48 mx-auto text-center tracking-wide text-lg px-3 py-2 border rounded-xl mb-4 focus:ring-2 focus:ring-indigo-500">
+        <button onclick="validarPin('supervisor')" class="w-full py-2.5 bg-indigo-600 text-white font-medium rounded-xl hover:bg-indigo-700 transition">
+          Ingresar
+        </button>
+        <p id="error-pin-supervisor" class="text-xs text-rose-600 mt-2 hidden">Contraseña incorrecta</p>
+      </div>
+
+      <!-- Contenido del Panel Supervisor -->
+      <div id="contenido-supervisor" class="hidden space-y-6">
+        
+        <!-- Barra de Acciones y Generar QR -->
+        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+          <div>
+            <h2 class="text-xl font-bold text-slate-900">Control de Jornada</h2>
+            <p class="text-xs text-slate-500" id="fecha-actual-texto"></p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <button onclick="abrirModalQR()" class="flex items-center space-x-1.5 px-4 py-2 bg-slate-800 text-white text-sm font-medium rounded-xl hover:bg-slate-900 transition">
+              <i data-lucide="qr-code" class="w-4 h-4"></i>
+              <span>Generar Código QR</span>
+            </button>
+            <button onclick="exportarExcel()" class="flex items-center space-x-1.5 px-4 py-2 bg-emerald-600 text-white text-sm font-medium rounded-xl hover:bg-emerald-700 transition">
+              <i data-lucide="download" class="w-4 h-4"></i>
+              <span>Exportar a Excel</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Dashboard: Métricas por Grupo -->
+        <div class="space-y-3">
+          <h3 class="text-sm font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+            <i data-lucide="users" class="w-4 h-4"></i> Presentes por Grupo
+          </h3>
+          <div id="dashboard-grupos" class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <!-- Métricas inyectadas dinámicamente -->
+          </div>
+        </div>
+
+        <!-- Dashboard: Métricas por Sector -->
+        <div class="space-y-3">
+          <h3 class="text-sm font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+            <i data-lucide="layout-grid" class="w-4 h-4"></i> Presentes por Sector
+          </h3>
+          <div id="dashboard-sectores" class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <!-- Métricas de sectores inyectadas dinámicamente -->
+          </div>
+        </div>
+
+        <!-- Buscador y Tabla de Personal -->
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+          <div class="p-4 border-b border-slate-100 flex flex-col sm:flex-row gap-3 justify-between items-center">
+            <div class="relative w-full sm:w-72">
+              <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3 top-3"></i>
+              <input type="text" id="buscador" oninput="filtrarTabla()" placeholder="Buscar por Nombre o DNI..."
+                class="w-full pl-9 pr-3 py-2 text-sm rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500">
+            </div>
+            <div class="text-xs text-slate-500 font-medium">
+              Total Presentes: <span id="contador-total" class="font-bold text-slate-800">0</span>
+            </div>
+          </div>
+
+          <div class="overflow-x-auto">
+            <table class="w-full text-left text-sm text-slate-600">
+              <thead class="bg-slate-50 text-xs font-semibold uppercase text-slate-500 border-b border-slate-100">
+                <tr>
+                  <th class="px-4 py-3">Hora</th>
+                  <th class="px-4 py-3">Nombre y Apellido</th>
+                  <th class="px-4 py-3">DNI</th>
+                  <th class="px-4 py-3">Celular</th>
+                  <th class="px-4 py-3">Grupo</th>
+                  <th class="px-4 py-3">Sector Asignado</th>
+                </tr>
+              </thead>
+              <tbody id="tabla-cuerpo" class="divide-y divide-slate-100">
+                <!-- Filas dinámicas -->
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+      </div>
+    </section>
+
+    <!-- ========================================== -->
+    <!-- 3. VISTA: CONFIGURACIÓN                    -->
+    <!-- ========================================== -->
+    <section id="vista-configuracion" class="hidden max-w-2xl mx-auto space-y-6">
+
+      <!-- Modal de Bloqueo por PIN Configuración -->
+      <div id="modal-pin-config" class="max-w-sm mx-auto bg-white rounded-2xl shadow border border-slate-200 p-6 text-center">
+        <i data-lucide="shield-alert" class="w-10 h-10 text-amber-600 mx-auto mb-3"></i>
+        <h3 class="text-lg font-bold text-slate-900 mb-1">Acceso a Configuración</h3>
+        <p class="text-xs text-slate-500 mb-4">Ingresa la contraseña de administrador</p>
+        <input type="password" id="input-pin-config" maxlength="20" placeholder="Contraseña..."
+          class="w-48 mx-auto text-center tracking-wide text-lg px-3 py-2 border rounded-xl mb-4 focus:ring-2 focus:ring-indigo-500">
+        <button onclick="validarPin('configuracion')" class="w-full py-2.5 bg-indigo-600 text-white font-medium rounded-xl hover:bg-indigo-700 transition">
+          Desbloquear
+        </button>
+        <p id="error-pin-config" class="text-xs text-rose-600 mt-2 hidden">Contraseña incorrecta</p>
+      </div>
+
+      <!-- Contenido de Configuración -->
+      <div id="contenido-configuracion" class="hidden bg-white rounded-2xl border border-slate-200 shadow-sm p-6 space-y-6">
+        <div class="flex items-center space-x-3 pb-4 border-b border-slate-100">
+          <i data-lucide="settings" class="w-6 h-6 text-indigo-600"></i>
+          <div>
+            <h2 class="text-xl font-bold text-slate-900">Configuración de Listas</h2>
+            <p class="text-xs text-slate-500">Modifica, agrega o elimina las opciones de los menús desplegables</p>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+          <!-- Config Grupos -->
+          <div class="space-y-3">
+            <h3 class="text-sm font-bold text-slate-700">Grupos de Personal</h3>
+            <div class="flex gap-2">
+              <input type="text" id="nuevo-grupo" placeholder="Nuevo grupo..."
+                class="flex-1 px-3 py-2 text-sm border rounded-xl focus:ring-2 focus:ring-indigo-500">
+              <button onclick="agregarOpcion('grupo')" class="px-3 py-2 bg-indigo-600 text-white rounded-xl text-sm font-medium hover:bg-indigo-700">
+                Agregar
+              </button>
+            </div>
+            <ul id="lista-config-grupos" class="divide-y border rounded-xl max-h-56 overflow-y-auto">
+              <!-- Lista inyectada -->
+            </ul>
+          </div>
+
+          <!-- Config Sectores -->
+          <div class="space-y-3">
+            <h3 class="text-sm font-bold text-slate-700">Sectores Operativos</h3>
+            <div class="flex gap-2">
+              <input type="text" id="nuevo-sector" placeholder="Nuevo sector..."
+                class="flex-1 px-3 py-2 text-sm border rounded-xl focus:ring-2 focus:ring-indigo-500">
+              <button onclick="agregarOpcion('sector')" class="px-3 py-2 bg-indigo-600 text-white rounded-xl text-sm font-medium hover:bg-indigo-700">
+                Agregar
+              </button>
+            </div>
+            <ul id="lista-config-sectores" class="divide-y border rounded-xl max-h-56 overflow-y-auto">
+              <!-- Lista inyectada -->
+            </ul>
+          </div>
+        </div>
+
+        <!-- Acciones Críticas -->
+        <div class="mt-8 pt-6 border-t border-slate-100 flex flex-col sm:flex-row justify-between items-center gap-4">
+          <div class="flex items-center gap-2">
+            <span class="text-xs font-semibold text-slate-500">
+              * Nota: La clave se cambia directamente editando la variable del archivo html.
+            </span>
+          </div>
+          <button onclick="limpiarRegistros()" class="text-xs text-rose-600 hover:underline">
+            Borrar asistencias acumuladas
+          </button>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- Modal para Código QR -->
+  <div id="modal-qr" class="hidden fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-sm w-full p-6 text-center space-y-4 shadow-xl">
+      <div class="flex justify-between items-center">
+        <h3 class="font-bold text-slate-900">Escanear Asistencia</h3>
+        <button onclick="cerrarModalQR()" class="text-slate-400 hover:text-slate-600">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+      <div id="qrcode" class="flex justify-center p-4 bg-white border rounded-xl mx-auto"></div>
+      <p class="text-xs text-slate-500">Apunta la cámara del celular a este código para abrir el formulario directo.</p>
+      <button onclick="window.print()" class="w-full py-2 bg-slate-100 text-slate-700 text-sm font-medium rounded-xl hover:bg-slate-200">
+        Imprimir QR
+      </button>
+    </div>
+  </div>
+
+  <!-- ========================================== -->
+  <!-- LÓGICA JAVASCRIPT                          -->
+  <!-- ========================================== -->
+  <script>
+    // ==========================================
+    // CONTRASEÑA PRINCIPAL (FÁCIL DE CAMBIAR AQUÍ)
+    // ==========================================
+    const PIN_INICIAL_SOPORTE = "1234"; // Cambia esta variable para actualizar la contraseña general
+
+    // Configuración Inicial por defecto
+    const DEFAULT_GRUPOS = ['jad', 'sam', 'lad', 'efectivo', 'clarkista', 'eventual', 'otro', 'hs extra'];
+    const DEFAULT_SECTORES = [
+      'sin asignar', 'ola', 'ptr', 'pu 9', 'pu 11', 'caddys', 'pallets',
+      'cierre de cajas y pasillos', 'roturas', 'administracion', 'clakista',
+      'recepcion', 'picker', 'otro'
+    ];
+
+    // Claves de LocalStorage
+    const KEY_ASISTENCIAS = 'asistencias_db';
+    const KEY_GRUPOS = 'config_grupos';
+    const KEY_SECTORES = 'config_sectores';
+
+    // Estado en memoria
+    let asistencias = JSON.parse(localStorage.getItem(KEY_ASISTENCIAS)) || [];
+    let grupos = JSON.parse(localStorage.getItem(KEY_GRUPOS)) || DEFAULT_GRUPOS;
+    let sectores = JSON.parse(localStorage.getItem(KEY_SECTORES)) || DEFAULT_SECTORES;
+    let pinSupervisor = PIN_INICIAL_SOPORTE;
+
+    // Estado de sesión
+    let sesionAutenticada = false;
+
+    // Inicialización al cargar la página
+    window.addEventListener('DOMContentLoaded', () => {
+      lucide.createIcons();
+      document.getElementById('fecha-actual-texto').innerText = new Date().toLocaleDateString('es-AR', {
+        weekday: 'long', year: 'numeric', month: 'long', day: 'numeric'
+      });
+
+      renderOpciones();
+      renderConfiguracion();
+      renderDashboard();
+      renderTabla();
+
+      // Enrutamiento por Hash (#/registro, #/supervisor, #/configuracion)
+      const hash = window.location.hash.replace('#/', '');
+      if (hash === 'supervisor') cambiarVista('supervisor');
+      else if (hash === 'configuracion') cambiarVista('configuracion');
+      else cambiarVista('registro');
+    });
+
+    // Cambiar entre Vistas
+    function cambiarVista(vista) {
+      document.getElementById('vista-registro').classList.add('hidden');
+      document.getElementById('vista-supervisor').classList.add('hidden');
+      document.getElementById('vista-configuracion').classList.add('hidden');
+
+      document.getElementById('btn-nav-registro').className = "px-3 py-1.5 rounded-lg hover:bg-indigo-600 transition";
+      document.getElementById('btn-nav-supervisor').className = "px-3 py-1.5 rounded-lg hover:bg-indigo-600 transition";
+      document.getElementById('btn-nav-config').className = "px-3 py-1.5 rounded-lg hover:bg-indigo-600 transition";
+
+      if (vista === 'registro') {
+        document.getElementById('vista-registro').classList.remove('hidden');
+        document.getElementById('btn-nav-registro').className = "px-3 py-1.5 rounded-lg bg-indigo-800 text-white";
+        window.location.hash = '#/registro';
+      } else if (vista === 'supervisor') {
+        document.getElementById('vista-supervisor').classList.remove('hidden');
+        document.getElementById('btn-nav-supervisor').className = "px-3 py-1.5 rounded-lg bg-indigo-800 text-white";
+        window.location.hash = '#/supervisor';
+        verificarAccesoProtegido('supervisor');
+      } else if (vista === 'configuracion') {
+        document.getElementById('vista-configuracion').classList.remove('hidden');
+        document.getElementById('btn-nav-config').className = "px-3 py-1.5 rounded-lg bg-indigo-800 text-white";
+        window.location.hash = '#/configuracion';
+        verificarAccesoProtegido('configuracion');
+      }
+      lucide.createIcons();
+    }
+
+    // Control de Acceso por PIN
+    function verificarAccesoProtegido(vista) {
+      if (sesionAutenticada) {
+        if (vista === 'supervisor') {
+          document.getElementById('modal-pin-supervisor').classList.add('hidden');
+          document.getElementById('contenido-supervisor').classList.remove('hidden');
+        } else if (vista === 'configuracion') {
+          document.getElementById('modal-pin-config').classList.add('hidden');
+          document.getElementById('contenido-configuracion').classList.remove('hidden');
+        }
+      } else {
+        if (vista === 'supervisor') {
+          document.getElementById('modal-pin-supervisor').classList.remove('hidden');
+          document.getElementById('contenido-supervisor').classList.add('hidden');
+        } else if (vista === 'configuracion') {
+          document.getElementById('modal-pin-config').classList.remove('hidden');
+          document.getElementById('contenido-configuracion').classList.add('hidden');
+        }
+      }
+    }
+
+    function validarPin(origen) {
+      const inputId = origen === 'supervisor' ? 'input-pin-supervisor' : 'input-pin-config';
+      const errorId = origen === 'supervisor' ? 'error-pin-supervisor' : 'error-pin-config';
+      const pinIngresado = document.getElementById(inputId).value;
+
+      if (pinIngresado === pinSupervisor) {
+        sesionAutenticada = true;
+        document.getElementById(errorId).classList.add('hidden');
+        document.getElementById(inputId).value = '';
+
+        // Desbloquear ambas vistas
+        document.getElementById('modal-pin-supervisor').classList.add('hidden');
+        document.getElementById('contenido-supervisor').classList.remove('hidden');
+        document.getElementById('modal-pin-config').classList.add('hidden');
+        document.getElementById('contenido-configuracion').classList.remove('hidden');
+
+        renderDashboard();
+        renderTabla();
+        renderConfiguracion();
+        lucide.createIcons();
+      } else {
+        document.getElementById(errorId).classList.remove('hidden');
+      }
+    }
+
+    // ==========================================
+    // LÓGICA DE REGISTRO
+    // ==========================================
+    function guardarAsistencia(e) {
+      e.preventDefault();
+      const dni = document.getElementById('input-dni').value.trim();
+      const nombre = document.getElementById('input-nombre').value.trim();
+      const celular = document.getElementById('input-celular').value.trim();
+      const grupo = document.getElementById('select-grupo').value;
+      const hoy = new Date().toISOString().slice(0, 10);
+
+      // 1. Validar si ya se registró hoy con ese DNI
+      const yaRegistradoDni = asistencias.some(a => a.dni === dni && a.fecha === hoy);
+      const yaRegistradoLocal = localStorage.getItem('asistio_' + hoy + '_' + dni);
+
+      if (yaRegistradoDni || yaRegistradoLocal) {
+        document.getElementById('alerta-ya-registrado').classList.remove('hidden');
+        return;
+      }
+
+      // 2. Guardar registro
+      const ahora = new Date();
+      const nuevoRegistro = {
+        id: Date.now(),
+        fecha: hoy,
+        hora: ahora.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' }),
+        nombre,
+        dni,
+        celular,
+        grupo,
+        sector: 'sin asignar'
+      };
+
+      asistencias.push(nuevoRegistro);
+      localStorage.setItem(KEY_ASISTENCIAS, JSON.stringify(asistencias));
+      localStorage.setItem('asistio_' + hoy + '_' + dni, 'true');
+
+      // Limpiar Formulario y Mostrar Éxito
+      document.getElementById('form-asistencia').classList.add('hidden');
+      document.getElementById('mensaje-exito').classList.remove('hidden');
+      document.getElementById('alerta-ya-registrado').classList.add('hidden');
+
+      renderDashboard();
+      renderTabla();
+      lucide.createIcons();
+    }
+
+    // ==========================================
+    // DASHBOARD & TABLA
+    // ==========================================
+    function renderDashboard() {
+      const hoy = new Date().toISOString().slice(0, 10);
+      const asistenciasHoy = asistencias.filter(a => a.fecha === hoy);
+      
+      // --- 1. Dashboard de Grupos ---
+      const conteoGrupos = {};
+      grupos.forEach(g => conteoGrupos[g] = 0);
+      asistenciasHoy.forEach(a => {
+        if (conteoGrupos[a.grupo] !== undefined) conteoGrupos[a.grupo]++;
+        else conteoGrupos[a.grupo] = 1;
+      });
+
+      const containerGrupos = document.getElementById('dashboard-grupos');
+      containerGrupos.innerHTML = Object.entries(conteoGrupos).map(([grp, cant]) => `
+        <div class="bg-white p-3.5 rounded-xl border border-slate-200 shadow-sm flex justify-between items-center">
+          <div>
+            <span class="text-xs text-slate-500 uppercase font-semibold block">${grp}</span>
+            <span class="text-xl font-bold text-slate-800">${cant}</span>
+          </div>
+          <span class="w-8 h-8 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center font-bold text-xs">
+            ${cant}
+          </span>
+        </div>
+      `).join('');
+
+      // --- 2. Dashboard de Sectores ---
+      const conteoSectores = {};
+      sectores.forEach(s => conteoSectores[s] = 0);
+      asistenciasHoy.forEach(a => {
+        const sec = a.sector || 'sin asignar';
+        if (conteoSectores[sec] !== undefined) conteoSectores[sec]++;
+        else conteoSectores[sec] = 1;
+      });
+
+      const containerSectores = document.getElementById('dashboard-sectores');
+      containerSectores.innerHTML = Object.entries(conteoSectores).map(([sec, cant]) => `
+        <div class="bg-white p-3.5 rounded-xl border border-slate-200 shadow-sm flex justify-between items-center">
+          <div>
+            <span class="text-xs text-slate-500 uppercase font-semibold block">${sec}</span>
+            <span class="text-xl font-bold text-slate-800">${cant}</span>
+          </div>
+          <span class="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center font-bold text-xs">
+            ${cant}
+          </span>
+        </div>
+      `).join('');
+
+      document.getElementById('contador-total').innerText = asistenciasHoy.length;
+    }
+
+    function renderTabla(filtro = '') {
+      const hoy = new Date().toISOString().slice(0, 10);
+      const tbody = document.getElementById('tabla-cuerpo');
+      tbody.innerHTML = '';
+
+      const filtrados = asistencias
+        .filter(a => a.fecha === hoy)
+        .filter(a => a.nombre.toLowerCase().includes(filtro.toLowerCase()) || a.dni.includes(filtro));
+
+      if (filtrados.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="6" class="px-4 py-8 text-center text-slate-400 text-xs">No hay registros de asistencia para mostrar</td></tr>`;
+        return;
+      }
+
+      filtrados.forEach(item => {
+        const tr = document.createElement('tr');
+        tr.className = "hover:bg-slate-50 transition";
+        tr.innerHTML = `
+          <td class="px-4 py-3 font-mono text-xs text-slate-500">${item.hora}</td>
+          <td class="px-4 py-3 font-semibold text-slate-800">${item.nombre}</td>
+          <td class="px-4 py-3 text-slate-600 font-mono text-xs">${item.dni}</td>
+          <td class="px-4 py-3 text-slate-600 text-xs">${item.celular}</td>
+          <td class="px-4 py-3">
+            <span class="px-2.5 py-1 text-xs rounded-full bg-indigo-50 text-indigo-700 font-medium capitalize">
+              ${item.grupo}
+            </span>
+          </td>
+          <td class="px-4 py-3">
+            <select onchange="actualizarSector(${item.id}, this.value)"
+              class="px-2.5 py-1 rounded-lg border border-slate-200 text-xs bg-white text-slate-800 focus:ring-1 focus:ring-indigo-500 capitalize">
+              ${sectores.map(s => `<option value="${s}" ${item.sector === s ? 'selected' : ''}>${s}</option>`).join('')}
+            </select>
+          </td>
+        `;
+        tbody.appendChild(tr);
+      });
+    }
+
+    function filtrarTabla() {
+      const busqueda = document.getElementById('buscador').value;
+      renderTabla(busqueda);
+    }
+
+    function actualizarSector(id, nuevoSector) {
+      asistencias = asistencias.map(a => a.id === id ? { ...a, sector: nuevoSector } : a);
+      localStorage.setItem(KEY_ASISTENCIAS, JSON.stringify(asistencias));
+      renderDashboard(); // Actualizar contadores del dashboard en vivo
+    }
+
+    // ==========================================
+    // EXPORTACIÓN A EXCEL
+    // ==========================================
+    function exportarExcel() {
+      const hoy = new Date().toISOString().slice(0, 10);
+      const datosHoy = asistencias.filter(a => a.fecha === hoy);
+
+      if (datosHoy.length === 0) {
+        alert("No hay asistencias registradas hoy para exportar.");
+        return;
+      }
+
+      const filasExcel = datosHoy.map(item => ({
+        "Fecha": item.fecha,
+        "Hora": item.hora,
+        "Nombre y Apellido": item.nombre,
+        "DNI": item.dni,
+        "Celular": item.celular,
+        "Grupo": item.grupo,
+        "Sector": item.sector
+      }));
+
+      const wb = XLSX.utils.book_new();
+      const ws = XLSX.utils.json_to_sheet(filasExcel);
+      XLSX.utils.book_append_sheet(wb, ws, "Asistencias");
+      XLSX.writeFile(wb, `Asistencias_${hoy}.xlsx`);
+    }
+
+    // ==========================================
+    // CONFIGURACIÓN (GRUPOS Y SECTORES)
+    // ==========================================
+    function renderOpciones() {
+      const select = document.getElementById('select-grupo');
+      select.innerHTML = grupos.map(g => `<option value="${g}">${g}</option>`).join('');
+    }
+
+    function renderConfiguracion() {
+      // Listado de grupos
+      const ulGrupos = document.getElementById('lista-config-grupos');
+      ulGrupos.innerHTML = grupos.map((g, idx) => `
+        <li class="flex justify-between items-center px-3 py-2 text-sm bg-white">
+          <span class="capitalize text-slate-700">${g}</span>
+          <button onclick="eliminarOpcion('grupo', ${idx})" class="text-rose-500 hover:text-rose-700">
+            <i data-lucide="trash-2" class="w-4 h-4"></i>
+          </button>
+        </li>
+      `).join('');
+
+      // Listado de sectores
+      const ulSectores = document.getElementById('lista-config-sectores');
+      ulSectores.innerHTML = sectores.map((s, idx) => `
+        <li class="flex justify-between items-center px-3 py-2 text-sm bg-white">
+          <span class="capitalize text-slate-700">${s}</span>
+          <button onclick="eliminarOpcion('sector', ${idx})" class="text-rose-500 hover:text-rose-700">
+            <i data-lucide="trash-2" class="w-4 h-4"></i>
+          </button>
+        </li>
+      `).join('');
+
+      lucide.createIcons();
+    }
+
+    function agregarOpcion(tipo) {
+      if (tipo === 'grupo') {
+        const val = document.getElementById('nuevo-grupo').value.trim().toLowerCase();
+        if (val && !grupos.includes(val)) {
+          grupos.push(val);
+          localStorage.setItem(KEY_GRUPOS, JSON.stringify(grupos));
+          document.getElementById('nuevo-grupo').value = '';
+        }
+      } else {
+        const val = document.getElementById('nuevo-sector').value.trim().toLowerCase();
+        if (val && !sectores.includes(val)) {
+          sectores.push(val);
+          localStorage.setItem(KEY_SECTORES, JSON.stringify(sectores));
+          document.getElementById('nuevo-sector').value = '';
+        }
+      }
+      renderOpciones();
+      renderConfiguracion();
+      renderDashboard();
+      renderTabla();
+    }
+
+    function eliminarOpcion(tipo, index) {
+      if (tipo === 'grupo') {
+        grupos.splice(index, 1);
+        localStorage.setItem(KEY_GRUPOS, JSON.stringify(grupos));
+      } else {
+        sectores.splice(index, 1);
+        localStorage.setItem(KEY_SECTORES, JSON.stringify(sectores));
+      }
+      renderOpciones();
+      renderConfiguracion();
+      renderDashboard();
+      renderTabla();
+    }
+
+    function limpiarRegistros() {
+      if (confirm("¿Estás seguro de que deseas borrar todas las asistencias guardadas?")) {
+        asistencias = [];
+        localStorage.removeItem(KEY_ASISTENCIAS);
+        renderDashboard();
+        renderTabla();
+      }
+    }
+
+    // ==========================================
+    // GENERADOR DE CÓDIGO QR
+    // ==========================================
+    let qrInstancia = null;
+    function abrirModalQR() {
+      const modal = document.getElementById('modal-qr');
+      const contenedor = document.getElementById('qrcode');
+      modal.classList.remove('hidden');
+
+      const urlBase = window.location.href.split('#')[0];
+      const urlFormulario = `${urlBase}#/registro`;
+
+      contenedor.innerHTML = '';
+      qrInstancia = new QRCode(contenedor, {
+        text: urlFormulario,
+        width: 180,
+        height: 180,
+        colorDark: "#1e1b4b",
+        colorLight: "#ffffff",
+        correctLevel: QRCode.CorrectLevel.H
+      });
+      lucide.createIcons();
+    }
+
+    function cerrarModalQR() {
+      document.getElementById('modal-qr').classList.add('hidden');
+    }
+  </script>
+</body>
+</html>
