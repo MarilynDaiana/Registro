@@ -15,6 +15,11 @@
 </head>
 <body class="bg-slate-50 text-slate-800 font-sans min-h-screen">
 
+  <!-- Indicador de Sincronización -->
+  <div id="sync-banner" class="bg-slate-800 text-slate-300 text-xs py-1 px-4 text-center hidden">
+    <span id="sync-text">Sincronizando con Google Sheets...</span>
+  </div>
+
   <!-- Navegación Superior -->
   <header class="bg-indigo-700 text-white shadow-md sticky top-0 z-40">
     <div class="max-w-6xl mx-auto px-4 h-16 flex items-center justify-between">
@@ -55,7 +60,7 @@
         <!-- Alerta de ya registrado hoy -->
         <div id="alerta-ya-registrado" class="hidden bg-amber-50 border border-amber-200 text-amber-800 rounded-xl p-4 mb-5 text-sm flex items-start space-x-2">
           <i data-lucide="alert-triangle" class="w-5 h-5 flex-shrink-0 text-amber-600"></i>
-          <span>Ya registraste tu asistencia el día de hoy con este dispositivo o DNI.</span>
+          <span id="alerta-texto">Ya registraste tu asistencia el día de hoy con este dispositivo o DNI.</span>
         </div>
 
         <form id="form-asistencia" onsubmit="guardarAsistencia(event)" class="space-y-4">
@@ -122,13 +127,17 @@
       <!-- Contenido del Panel Supervisor -->
       <div id="contenido-supervisor" class="hidden space-y-6">
         
-        <!-- Barra de Acciones y Generar QR -->
+        <!-- Barra de Acciones y Sincronización -->
         <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
           <div>
             <h2 class="text-xl font-bold text-slate-900">Control de Jornada</h2>
             <p class="text-xs text-slate-500" id="fecha-actual-texto"></p>
           </div>
           <div class="flex flex-wrap items-center gap-2">
+            <button onclick="sincronizarConSheets()" class="flex items-center space-x-1.5 px-3.5 py-2 bg-indigo-50 text-indigo-700 border border-indigo-200 text-sm font-medium rounded-xl hover:bg-indigo-100 transition">
+              <i data-lucide="refresh-cw" class="w-4 h-4"></i>
+              <span>Refrescar</span>
+            </button>
             <button onclick="abrirModalQR()" class="flex items-center space-x-1.5 px-4 py-2 bg-slate-800 text-white text-sm font-medium rounded-xl hover:bg-slate-900 transition">
               <i data-lucide="qr-code" class="w-4 h-4"></i>
               <span>Generar Código QR</span>
@@ -185,7 +194,7 @@
                   <th class="px-4 py-3">Sector Asignado</th>
                 </tr>
               </thead>
-              <tbody id="tabla-cuerpo" class="divide-y divide-slate-100">
+              <tbody id="tabla-cuerpo" class="divide-y divide-slate-100 font-sans">
                 <!-- Filas dinámicas -->
               </tbody>
             </table>
@@ -263,7 +272,7 @@
             </span>
           </div>
           <button onclick="limpiarRegistros()" class="text-xs text-rose-600 hover:underline">
-            Borrar asistencias acumuladas
+            Borrar asistencias locales
           </button>
         </div>
       </div>
@@ -292,12 +301,13 @@
   <!-- LÓGICA JAVASCRIPT                          -->
   <!-- ========================================== -->
   <script>
-    // ==========================================
-    // CONTRASEÑA PRINCIPAL (FÁCIL DE CAMBIAR AQUÍ)
-    // ==========================================
-    const PIN_INICIAL_SOPORTE = "1234"; // Cambia esta variable para actualizar la contraseña general
+    // =========================================================================
+    // ⚙️ VARIABLES PRINCIPALES CONFIGURABLES (MODIFICA AQUÍ)
+    // =========================================================================
+    const PIN_INICIAL_SOPORTE = "1234"; // Contraseña para supervisor y configuración
+    const GOOGLE_SHEETS_API_URL = "https://script.google.com/macros/s/AKfycbxtSDqoQG786Mtr8y583vPlbxk5ZkzA3K5Eqh0jgFaTX62k7Saup7tPpTK2YtOIe3i9Qg/exec";   // <-- PEGA AQUÍ TU URL DE GOOGLE APPS SCRIPT (/exec)
+    // =========================================================================
 
-    // Configuración Inicial por defecto
     const DEFAULT_GRUPOS = ['jad', 'sam', 'lad', 'efectivo', 'clarkista', 'eventual', 'otro', 'hs extra'];
     const DEFAULT_SECTORES = [
       'sin asignar', 'ola', 'ptr', 'pu 9', 'pu 11', 'caddys', 'pallets',
@@ -305,21 +315,16 @@
       'recepcion', 'picker', 'otro'
     ];
 
-    // Claves de LocalStorage
     const KEY_ASISTENCIAS = 'asistencias_db';
     const KEY_GRUPOS = 'config_grupos';
     const KEY_SECTORES = 'config_sectores';
 
-    // Estado en memoria
     let asistencias = JSON.parse(localStorage.getItem(KEY_ASISTENCIAS)) || [];
     let grupos = JSON.parse(localStorage.getItem(KEY_GRUPOS)) || DEFAULT_GRUPOS;
     let sectores = JSON.parse(localStorage.getItem(KEY_SECTORES)) || DEFAULT_SECTORES;
     let pinSupervisor = PIN_INICIAL_SOPORTE;
-
-    // Estado de sesión
     let sesionAutenticada = false;
 
-    // Inicialización al cargar la página
     window.addEventListener('DOMContentLoaded', () => {
       lucide.createIcons();
       document.getElementById('fecha-actual-texto').innerText = new Date().toLocaleDateString('es-AR', {
@@ -331,14 +336,58 @@
       renderDashboard();
       renderTabla();
 
-      // Enrutamiento por Hash (#/registro, #/supervisor, #/configuracion)
+      // Sincronizar con Google Sheets si la URL está configurada
+      if (GOOGLE_SHEETS_API_URL) {
+        sincronizarConSheets();
+      }
+
       const hash = window.location.hash.replace('#/', '');
       if (hash === 'supervisor') cambiarVista('supervisor');
       else if (hash === 'configuracion') cambiarVista('configuracion');
       else cambiarVista('registro');
     });
 
-    // Cambiar entre Vistas
+    // Sincronización bidireccional con Google Sheets
+    async function sincronizarConSheets() {
+      if (!GOOGLE_SHEETS_API_URL) return;
+      mostrarSyncBanner("Sincronizando con Google Sheets...");
+      try {
+        const res = await fetch(`${GOOGLE_SHEETS_API_URL}?action=obtenerTodo`);
+        const json = await res.json();
+
+        if (json.asistencias) {
+          asistencias = json.asistencias;
+          localStorage.setItem(KEY_ASISTENCIAS, JSON.stringify(asistencias));
+        }
+        if (json.grupos && json.grupos.length > 0) {
+          grupos = json.grupos;
+          localStorage.setItem(KEY_GRUPOS, JSON.stringify(grupos));
+        }
+        if (json.sectores && json.sectores.length > 0) {
+          sectores = json.sectores;
+          localStorage.setItem(KEY_SECTORES, JSON.stringify(sectores));
+        }
+        renderOpciones();
+        renderConfiguracion();
+        renderDashboard();
+        renderTabla();
+        mostrarSyncBanner("Conectado y sincronizado ✔️", 2000);
+      } catch (err) {
+        console.error("Error sincronizando:", err);
+        mostrarSyncBanner("Modo Local (sin conexión)", 3000);
+      }
+    }
+
+    function mostrarSyncBanner(texto, timeout = null) {
+      const banner = document.getElementById('sync-banner');
+      const label = document.getElementById('sync-text');
+      banner.classList.remove('hidden');
+      label.innerText = texto;
+      if (timeout) {
+        setTimeout(() => banner.classList.add('hidden'), timeout);
+      }
+    }
+
     function cambiarVista(vista) {
       document.getElementById('vista-registro').classList.add('hidden');
       document.getElementById('vista-supervisor').classList.add('hidden');
@@ -357,6 +406,7 @@
         document.getElementById('btn-nav-supervisor').className = "px-3 py-1.5 rounded-lg bg-indigo-800 text-white";
         window.location.hash = '#/supervisor';
         verificarAccesoProtegido('supervisor');
+        if (GOOGLE_SHEETS_API_URL) sincronizarConSheets();
       } else if (vista === 'configuracion') {
         document.getElementById('vista-configuracion').classList.remove('hidden');
         document.getElementById('btn-nav-config').className = "px-3 py-1.5 rounded-lg bg-indigo-800 text-white";
@@ -366,7 +416,6 @@
       lucide.createIcons();
     }
 
-    // Control de Acceso por PIN
     function verificarAccesoProtegido(vista) {
       if (sesionAutenticada) {
         if (vista === 'supervisor') {
@@ -412,10 +461,8 @@
       }
     }
 
-    // ==========================================
-    // LÓGICA DE REGISTRO
-    // ==========================================
-    function guardarAsistencia(e) {
+    // Guardar Asistencia
+    async function guardarAsistencia(e) {
       e.preventDefault();
       const dni = document.getElementById('input-dni').value.trim();
       const nombre = document.getElementById('input-nombre').value.trim();
@@ -423,16 +470,20 @@
       const grupo = document.getElementById('select-grupo').value;
       const hoy = new Date().toISOString().slice(0, 10);
 
-      // 1. Validar si ya se registró hoy con ese DNI
-      const yaRegistradoDni = asistencias.some(a => a.dni === dni && a.fecha === hoy);
+      // Validación local preliminar
+      const yaRegistradoDni = asistencias.some(a => String(a.dni) === dni && a.fecha === hoy);
       const yaRegistradoLocal = localStorage.getItem('asistio_' + hoy + '_' + dni);
 
       if (yaRegistradoDni || yaRegistradoLocal) {
+        document.getElementById('alerta-texto').innerText = "Ya registraste tu asistencia el día de hoy con este dispositivo o DNI.";
         document.getElementById('alerta-ya-registrado').classList.remove('hidden');
         return;
       }
 
-      // 2. Guardar registro
+      const btnSubmit = document.getElementById('btn-submit-registro');
+      btnSubmit.disabled = true;
+      btnSubmit.innerText = "Enviando...";
+
       const ahora = new Date();
       const nuevoRegistro = {
         id: Date.now(),
@@ -442,14 +493,35 @@
         dni,
         celular,
         grupo,
-        sector: 'sin asignar'
+        sector: 'sin asignar',
+        action: 'registrar'
       };
 
+      // Si hay URL de Sheets conectada, enviamos a Google Sheets
+      if (GOOGLE_SHEETS_API_URL) {
+        try {
+          const res = await fetch(GOOGLE_SHEETS_API_URL, {
+            method: 'POST',
+            body: JSON.stringify(nuevoRegistro)
+          });
+          const result = await res.json();
+          if (result.status === "error") {
+            document.getElementById('alerta-texto').innerText = result.message || "Ya registraste tu asistencia hoy.";
+            document.getElementById('alerta-ya-registrado').classList.remove('hidden');
+            btnSubmit.disabled = false;
+            btnSubmit.innerText = "Confirmar Asistencia";
+            return;
+          }
+        } catch (err) {
+          console.warn("Fallo el envío a Google Sheets, guardando en local:", err);
+        }
+      }
+
+      // Guardar también localmente
       asistencias.push(nuevoRegistro);
       localStorage.setItem(KEY_ASISTENCIAS, JSON.stringify(asistencias));
       localStorage.setItem('asistio_' + hoy + '_' + dni, 'true');
 
-      // Limpiar Formulario y Mostrar Éxito
       document.getElementById('form-asistencia').classList.add('hidden');
       document.getElementById('mensaje-exito').classList.remove('hidden');
       document.getElementById('alerta-ya-registrado').classList.add('hidden');
@@ -459,9 +531,6 @@
       lucide.createIcons();
     }
 
-    // ==========================================
-    // DASHBOARD & TABLA
-    // ==========================================
     function renderDashboard() {
       const hoy = new Date().toISOString().slice(0, 10);
       const asistenciasHoy = asistencias.filter(a => a.fecha === hoy);
@@ -481,7 +550,7 @@
             <span class="text-xs text-slate-500 uppercase font-semibold block">${grp}</span>
             <span class="text-xl font-bold text-slate-800">${cant}</span>
           </div>
-          <span class="w-8 h-8 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center font-bold text-xs">
+          <span class="w-8 h-8 rounded-lg bg-indigo-50 text-indigo-700 flex items-center justify-center font-bold text-xs">
             ${cant}
           </span>
         </div>
@@ -519,7 +588,7 @@
 
       const filtrados = asistencias
         .filter(a => a.fecha === hoy)
-        .filter(a => a.nombre.toLowerCase().includes(filtro.toLowerCase()) || a.dni.includes(filtro));
+        .filter(a => a.nombre.toLowerCase().includes(filtro.toLowerCase()) || String(a.dni).includes(filtro));
 
       if (filtrados.length === 0) {
         tbody.innerHTML = `<tr><td colspan="6" class="px-4 py-8 text-center text-slate-400 text-xs">No hay registros de asistencia para mostrar</td></tr>`;
@@ -540,7 +609,7 @@
             </span>
           </td>
           <td class="px-4 py-3">
-            <select onchange="actualizarSector(${item.id}, this.value)"
+            <select onchange="actualizarSector('${item.id}', this.value)"
               class="px-2.5 py-1 rounded-lg border border-slate-200 text-xs bg-white text-slate-800 focus:ring-1 focus:ring-indigo-500 capitalize">
               ${sectores.map(s => `<option value="${s}" ${item.sector === s ? 'selected' : ''}>${s}</option>`).join('')}
             </select>
@@ -555,15 +624,23 @@
       renderTabla(busqueda);
     }
 
-    function actualizarSector(id, nuevoSector) {
-      asistencias = asistencias.map(a => a.id === id ? { ...a, sector: nuevoSector } : a);
+    async function actualizarSector(id, nuevoSector) {
+      asistencias = asistencias.map(a => String(a.id) === String(id) ? { ...a, sector: nuevoSector } : a);
       localStorage.setItem(KEY_ASISTENCIAS, JSON.stringify(asistencias));
-      renderDashboard(); // Actualizar contadores del dashboard en vivo
+      renderDashboard();
+
+      if (GOOGLE_SHEETS_API_URL) {
+        try {
+          await fetch(GOOGLE_SHEETS_API_URL, {
+            method: 'POST',
+            body: JSON.stringify({ action: 'actualizarSector', id, sector: nuevoSector })
+          });
+        } catch (err) {
+          console.error("Error guardando sector en Google Sheets:", err);
+        }
+      }
     }
 
-    // ==========================================
-    // EXPORTACIÓN A EXCEL
-    // ==========================================
     function exportarExcel() {
       const hoy = new Date().toISOString().slice(0, 10);
       const datosHoy = asistencias.filter(a => a.fecha === hoy);
@@ -589,16 +666,12 @@
       XLSX.writeFile(wb, `Asistencias_${hoy}.xlsx`);
     }
 
-    // ==========================================
-    // CONFIGURACIÓN (GRUPOS Y SECTORES)
-    // ==========================================
     function renderOpciones() {
       const select = document.getElementById('select-grupo');
       select.innerHTML = grupos.map(g => `<option value="${g}">${g}</option>`).join('');
     }
 
     function renderConfiguracion() {
-      // Listado de grupos
       const ulGrupos = document.getElementById('lista-config-grupos');
       ulGrupos.innerHTML = grupos.map((g, idx) => `
         <li class="flex justify-between items-center px-3 py-2 text-sm bg-white">
@@ -609,7 +682,6 @@
         </li>
       `).join('');
 
-      // Listado de sectores
       const ulSectores = document.getElementById('lista-config-sectores');
       ulSectores.innerHTML = sectores.map((s, idx) => `
         <li class="flex justify-between items-center px-3 py-2 text-sm bg-white">
@@ -623,7 +695,7 @@
       lucide.createIcons();
     }
 
-    function agregarOpcion(tipo) {
+    async function agregarOpcion(tipo) {
       if (tipo === 'grupo') {
         const val = document.getElementById('nuevo-grupo').value.trim().toLowerCase();
         if (val && !grupos.includes(val)) {
@@ -643,9 +715,11 @@
       renderConfiguracion();
       renderDashboard();
       renderTabla();
+
+      guardarConfigEnSheets();
     }
 
-    function eliminarOpcion(tipo, index) {
+    async function eliminarOpcion(tipo, index) {
       if (tipo === 'grupo') {
         grupos.splice(index, 1);
         localStorage.setItem(KEY_GRUPOS, JSON.stringify(grupos));
@@ -657,10 +731,24 @@
       renderConfiguracion();
       renderDashboard();
       renderTabla();
+      guardarConfigEnSheets();
+    }
+
+    async function guardarConfigEnSheets() {
+      if (GOOGLE_SHEETS_API_URL) {
+        try {
+          await fetch(GOOGLE_SHEETS_API_URL, {
+            method: 'POST',
+            body: JSON.stringify({ action: 'guardarConfig', grupos, sectores })
+          });
+        } catch (err) {
+          console.error("Error sincronizando config con Google Sheets:", err);
+        }
+      }
     }
 
     function limpiarRegistros() {
-      if (confirm("¿Estás seguro de que deseas borrar todas las asistencias guardadas?")) {
+      if (confirm("¿Estás seguro de que deseas borrar todas las asistencias guardadas en este navegador?")) {
         asistencias = [];
         localStorage.removeItem(KEY_ASISTENCIAS);
         renderDashboard();
@@ -668,9 +756,6 @@
       }
     }
 
-    // ==========================================
-    // GENERADOR DE CÓDIGO QR
-    // ==========================================
     let qrInstancia = null;
     function abrirModalQR() {
       const modal = document.getElementById('modal-qr');
