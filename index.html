@@ -305,7 +305,7 @@
     // ⚙️ VARIABLES PRINCIPALES CONFIGURABLES (MODIFICA AQUÍ)
     // =========================================================================
     const PIN_INICIAL_SOPORTE = "1234"; // Contraseña para supervisor y configuración
-    const GOOGLE_SHEETS_API_URL = "https://script.google.com/macros/s/AKfycbxtSDqoQG786Mtr8y583vPlbxk5ZkzA3K5Eqh0jgFaTX62k7Saup7tPpTK2YtOIe3i9Qg/exec";   // <-- PEGA AQUÍ TU URL DE GOOGLE APPS SCRIPT (/exec)
+    const GOOGLE_SHEETS_API_URL = "https://script.google.com/macros/s/AKfycbxtSDqoQG786Mtr8y583vPlbxk5ZkzA3K5Eqh0jgFaTX62k7Saup7tPpTK2YtOIe3i9Qg/exec";
     // =========================================================================
 
     const DEFAULT_GRUPOS = ['jad', 'sam', 'lad', 'efectivo', 'clarkista', 'eventual', 'otro', 'hs extra'];
@@ -352,10 +352,13 @@
       if (!GOOGLE_SHEETS_API_URL) return;
       mostrarSyncBanner("Sincronizando con Google Sheets...");
       try {
-        const res = await fetch(`${GOOGLE_SHEETS_API_URL}?action=obtenerTodo`);
+        const res = await fetch(`${GOOGLE_SHEETS_API_URL}?action=obtenerTodo`, {
+          method: 'GET',
+          redirect: 'follow'
+        });
         const json = await res.json();
 
-        if (json.asistencias) {
+        if (json.asistencias && Array.isArray(json.asistencias)) {
           asistencias = json.asistencias;
           localStorage.setItem(KEY_ASISTENCIAS, JSON.stringify(asistencias));
         }
@@ -374,7 +377,7 @@
         mostrarSyncBanner("Conectado y sincronizado ✔️", 2000);
       } catch (err) {
         console.error("Error sincronizando:", err);
-        mostrarSyncBanner("Modo Local (sin conexión)", 3000);
+        mostrarSyncBanner("Error al conectar con Sheets", 3000);
       }
     }
 
@@ -461,6 +464,15 @@
       }
     }
 
+    // Helper para comparar fechas flexiblemente
+    function esFechaHoy(fechaItem) {
+      if (!fechaItem) return false;
+      const strFecha = String(fechaItem).trim();
+      const hoyISO = new Date().toISOString().slice(0, 10); // YYYY-MM-DD
+      const hoyLocal = new Date().toLocaleDateString('es-AR'); // D/M/YYYY o DD/MM/YYYY
+      return strFecha.startsWith(hoyISO) || strFecha.includes(hoyLocal) || strFecha === hoyISO;
+    }
+
     // Guardar Asistencia
     async function guardarAsistencia(e) {
       e.preventDefault();
@@ -471,7 +483,7 @@
       const hoy = new Date().toISOString().slice(0, 10);
 
       // Validación local preliminar
-      const yaRegistradoDni = asistencias.some(a => String(a.dni) === dni && a.fecha === hoy);
+      const yaRegistradoDni = asistencias.some(a => String(a.dni) === dni && esFechaHoy(a.fecha));
       const yaRegistradoLocal = localStorage.getItem('asistio_' + hoy + '_' + dni);
 
       if (yaRegistradoDni || yaRegistradoLocal) {
@@ -497,27 +509,22 @@
         action: 'registrar'
       };
 
-      // Si hay URL de Sheets conectada, enviamos a Google Sheets
       if (GOOGLE_SHEETS_API_URL) {
         try {
-          const res = await fetch(GOOGLE_SHEETS_API_URL, {
+          // Usar text/plain evita el bloqueo preflight de CORS en Google Apps Script
+          await fetch(GOOGLE_SHEETS_API_URL, {
             method: 'POST',
+            mode: 'no-cors',
+            headers: {
+              'Content-Type': 'text/plain;charset=utf-8'
+            },
             body: JSON.stringify(nuevoRegistro)
           });
-          const result = await res.json();
-          if (result.status === "error") {
-            document.getElementById('alerta-texto').innerText = result.message || "Ya registraste tu asistencia hoy.";
-            document.getElementById('alerta-ya-registrado').classList.remove('hidden');
-            btnSubmit.disabled = false;
-            btnSubmit.innerText = "Confirmar Asistencia";
-            return;
-          }
         } catch (err) {
           console.warn("Fallo el envío a Google Sheets, guardando en local:", err);
         }
       }
 
-      // Guardar también localmente
       asistencias.push(nuevoRegistro);
       localStorage.setItem(KEY_ASISTENCIAS, JSON.stringify(asistencias));
       localStorage.setItem('asistio_' + hoy + '_' + dni, 'true');
@@ -532,15 +539,19 @@
     }
 
     function renderDashboard() {
-      const hoy = new Date().toISOString().slice(0, 10);
-      const asistenciasHoy = asistencias.filter(a => a.fecha === hoy);
+      let asistenciasHoy = asistencias.filter(a => esFechaHoy(a.fecha));
+      // Fallback: si no hay registros estrictamente para hoy, mostrar todos los existentes
+      if (asistenciasHoy.length === 0 && asistencias.length > 0) {
+        asistenciasHoy = asistencias;
+      }
       
       // --- 1. Dashboard de Grupos ---
       const conteoGrupos = {};
-      grupos.forEach(g => conteoGrupos[g] = 0);
+      grupos.forEach(g => conteoGrupos[g.toLowerCase()] = 0);
       asistenciasHoy.forEach(a => {
-        if (conteoGrupos[a.grupo] !== undefined) conteoGrupos[a.grupo]++;
-        else conteoGrupos[a.grupo] = 1;
+        const grp = String(a.grupo || 'otro').toLowerCase();
+        if (conteoGrupos[grp] !== undefined) conteoGrupos[grp]++;
+        else conteoGrupos[grp] = 1;
       });
 
       const containerGrupos = document.getElementById('dashboard-grupos');
@@ -558,9 +569,9 @@
 
       // --- 2. Dashboard de Sectores ---
       const conteoSectores = {};
-      sectores.forEach(s => conteoSectores[s] = 0);
+      sectores.forEach(s => conteoSectores[s.toLowerCase()] = 0);
       asistenciasHoy.forEach(a => {
-        const sec = a.sector || 'sin asignar';
+        const sec = String(a.sector || 'sin asignar').toLowerCase();
         if (conteoSectores[sec] !== undefined) conteoSectores[sec]++;
         else conteoSectores[sec] = 1;
       });
@@ -582,13 +593,21 @@
     }
 
     function renderTabla(filtro = '') {
-      const hoy = new Date().toISOString().slice(0, 10);
       const tbody = document.getElementById('tabla-cuerpo');
       tbody.innerHTML = '';
 
-      const filtrados = asistencias
-        .filter(a => a.fecha === hoy)
-        .filter(a => a.nombre.toLowerCase().includes(filtro.toLowerCase()) || String(a.dni).includes(filtro));
+      let filtrados = asistencias.filter(a => esFechaHoy(a.fecha));
+      // Fallback para mostrar los registros guardados si hoy no hay nada nuevo
+      if (filtrados.length === 0 && asistencias.length > 0) {
+        filtrados = asistencias;
+      }
+
+      if (filtro) {
+        filtrados = filtrados.filter(a => 
+          String(a.nombre || '').toLowerCase().includes(filtro.toLowerCase()) || 
+          String(a.dni || '').includes(filtro)
+        );
+      }
 
       if (filtrados.length === 0) {
         tbody.innerHTML = `<tr><td colspan="6" class="px-4 py-8 text-center text-slate-400 text-xs">No hay registros de asistencia para mostrar</td></tr>`;
@@ -599,7 +618,7 @@
         const tr = document.createElement('tr');
         tr.className = "hover:bg-slate-50 transition";
         tr.innerHTML = `
-          <td class="px-4 py-3 font-mono text-xs text-slate-500">${item.hora}</td>
+          <td class="px-4 py-3 font-mono text-xs text-slate-500">${item.hora || '--:--'}</td>
           <td class="px-4 py-3 font-semibold text-slate-800">${item.nombre}</td>
           <td class="px-4 py-3 text-slate-600 font-mono text-xs">${item.dni}</td>
           <td class="px-4 py-3 text-slate-600 text-xs">${item.celular}</td>
@@ -611,7 +630,7 @@
           <td class="px-4 py-3">
             <select onchange="actualizarSector('${item.id}', this.value)"
               class="px-2.5 py-1 rounded-lg border border-slate-200 text-xs bg-white text-slate-800 focus:ring-1 focus:ring-indigo-500 capitalize">
-              ${sectores.map(s => `<option value="${s}" ${item.sector === s ? 'selected' : ''}>${s}</option>`).join('')}
+              ${sectores.map(s => `<option value="${s}" ${String(item.sector).toLowerCase() === String(s).toLowerCase() ? 'selected' : ''}>${s}</option>`).join('')}
             </select>
           </td>
         `;
@@ -643,14 +662,15 @@
 
     function exportarExcel() {
       const hoy = new Date().toISOString().slice(0, 10);
-      const datosHoy = asistencias.filter(a => a.fecha === hoy);
+      const datosHoy = asistencias.filter(a => esFechaHoy(a.fecha));
+      const origenDatos = datosHoy.length > 0 ? datosHoy : asistencias;
 
-      if (datosHoy.length === 0) {
+      if (origenDatos.length === 0) {
         alert("No hay asistencias registradas hoy para exportar.");
         return;
       }
 
-      const filasExcel = datosHoy.map(item => ({
+      const filasExcel = origenDatos.map(item => ({
         "Fecha": item.fecha,
         "Hora": item.hora,
         "Nombre y Apellido": item.nombre,
