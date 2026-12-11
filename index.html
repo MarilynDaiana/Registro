@@ -138,13 +138,18 @@
               <i data-lucide="refresh-cw" class="w-4 h-4"></i>
               <span>Refrescar</span>
             </button>
-            <button onclick="abrirModalQR()" class="flex items-center space-x-1.5 px-4 py-2 bg-slate-800 text-white text-sm font-medium rounded-xl hover:bg-slate-900 transition">
+            <button onclick="abrirModalQR()" class="flex items-center space-x-1.5 px-3.5 py-2 bg-slate-800 text-white text-sm font-medium rounded-xl hover:bg-slate-900 transition">
               <i data-lucide="qr-code" class="w-4 h-4"></i>
-              <span>Generar Código QR</span>
+              <span>Generar QR</span>
             </button>
-            <button onclick="exportarExcel()" class="flex items-center space-x-1.5 px-4 py-2 bg-emerald-600 text-white text-sm font-medium rounded-xl hover:bg-emerald-700 transition">
+            <button onclick="exportarExcel()" class="flex items-center space-x-1.5 px-3.5 py-2 bg-emerald-600 text-white text-sm font-medium rounded-xl hover:bg-emerald-700 transition">
               <i data-lucide="download" class="w-4 h-4"></i>
-              <span>Exportar a Excel</span>
+              <span>Excel</span>
+            </button>
+            <!-- BOTÓN: Borrar toda la lista -->
+            <button onclick="borrarTodaLaLista()" class="flex items-center space-x-1.5 px-3.5 py-2 bg-rose-50 text-rose-700 border border-rose-200 text-sm font-medium rounded-xl hover:bg-rose-100 transition">
+              <i data-lucide="trash-2" class="w-4 h-4"></i>
+              <span>Borrar Lista</span>
             </button>
           </div>
         </div>
@@ -192,6 +197,7 @@
                   <th class="px-4 py-3">Celular</th>
                   <th class="px-4 py-3">Grupo</th>
                   <th class="px-4 py-3">Sector Asignado</th>
+                  <th class="px-4 py-3 text-center">Acción</th>
                 </tr>
               </thead>
               <tbody id="tabla-cuerpo" class="divide-y divide-slate-100 font-sans">
@@ -271,8 +277,8 @@
               * Nota: La clave se cambia directamente editando la variable del archivo html.
             </span>
           </div>
-          <button onclick="limpiarRegistros()" class="text-xs text-rose-600 hover:underline">
-            Borrar asistencias locales
+          <button onclick="limpiarRegistrosLocales()" class="text-xs text-rose-600 hover:underline">
+            Borrar caché del navegador
           </button>
         </div>
       </div>
@@ -511,7 +517,6 @@
 
       if (GOOGLE_SHEETS_API_URL) {
         try {
-          // Usar text/plain evita el bloqueo preflight de CORS en Google Apps Script
           await fetch(GOOGLE_SHEETS_API_URL, {
             method: 'POST',
             mode: 'no-cors',
@@ -540,7 +545,6 @@
 
     function renderDashboard() {
       let asistenciasHoy = asistencias.filter(a => esFechaHoy(a.fecha));
-      // Fallback: si no hay registros estrictamente para hoy, mostrar todos los existentes
       if (asistenciasHoy.length === 0 && asistencias.length > 0) {
         asistenciasHoy = asistencias;
       }
@@ -597,7 +601,6 @@
       tbody.innerHTML = '';
 
       let filtrados = asistencias.filter(a => esFechaHoy(a.fecha));
-      // Fallback para mostrar los registros guardados si hoy no hay nada nuevo
       if (filtrados.length === 0 && asistencias.length > 0) {
         filtrados = asistencias;
       }
@@ -610,13 +613,14 @@
       }
 
       if (filtrados.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="6" class="px-4 py-8 text-center text-slate-400 text-xs">No hay registros de asistencia para mostrar</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="7" class="px-4 py-8 text-center text-slate-400 text-xs">No hay registros de asistencia para mostrar</td></tr>`;
         return;
       }
 
       filtrados.forEach(item => {
         const tr = document.createElement('tr');
         tr.className = "hover:bg-slate-50 transition";
+        const nombreSeguro = (item.nombre || '').replace(/'/g, "\\'");
         tr.innerHTML = `
           <td class="px-4 py-3 font-mono text-xs text-slate-500">${item.hora || '--:--'}</td>
           <td class="px-4 py-3 font-semibold text-slate-800">${item.nombre}</td>
@@ -633,14 +637,92 @@
               ${sectores.map(s => `<option value="${s}" ${String(item.sector).toLowerCase() === String(s).toLowerCase() ? 'selected' : ''}>${s}</option>`).join('')}
             </select>
           </td>
+          <td class="px-4 py-3 text-center">
+            <button onclick="eliminarFilaIndividual('${item.id}', '${nombreSeguro}')" 
+              title="Borrar asistencia" 
+              class="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition inline-flex items-center justify-center">
+              <i data-lucide="trash-2" class="w-4 h-4"></i>
+            </button>
+          </td>
         `;
         tbody.appendChild(tr);
       });
+
+      lucide.createIcons();
     }
 
     function filtrarTabla() {
       const busqueda = document.getElementById('buscador').value;
       renderTabla(busqueda);
+    }
+
+    // ==========================================
+    // ACCIONES DE BORRADO (INDIVIDUAL Y TOTAL)
+    // ==========================================
+
+    // 1. Borrar Fila Individual (Local + Google Sheets)
+    async function eliminarFilaIndividual(id, nombre) {
+      if (!confirm(`¿Estás segura de borrar la asistencia de "${nombre}"?`)) return;
+
+      mostrarSyncBanner(`Eliminando a ${nombre}...`);
+
+      // Eliminar del estado local inmediatamente
+      asistencias = asistencias.filter(a => String(a.id) !== String(id));
+      localStorage.setItem(KEY_ASISTENCIAS, JSON.stringify(asistencias));
+      renderDashboard();
+      renderTabla(document.getElementById('buscador').value);
+
+      // Eliminar de Google Sheets
+      if (GOOGLE_SHEETS_API_URL) {
+        try {
+          await fetch(GOOGLE_SHEETS_API_URL, {
+            method: 'POST',
+            mode: 'no-cors',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify({ action: 'eliminarFila', id: id })
+          });
+          mostrarSyncBanner("Registro eliminado de Google Sheets ✔️", 2000);
+        } catch (err) {
+          console.error("Error al borrar en Google Sheets:", err);
+          mostrarSyncBanner("Error al sincronizar borrado con Sheets", 3000);
+        }
+      }
+    }
+
+    // 2. Borrar Toda la Lista (Local + Google Sheets)
+    async function borrarTodaLaLista() {
+      const total = asistencias.length;
+      if (total === 0) {
+        alert("No hay asistencias registradas para borrar.");
+        return;
+      }
+
+      const confirmar = confirm(`⚠️ ATENCIÓN: ¿Estás completamente segura de borrar las ${total} asistencias registradas?\n\nEsta acción borrará la lista en la web y vaciará las filas de tu planilla en Google Sheets.`);
+      if (!confirmar) return;
+
+      mostrarSyncBanner("Vaciando registros en Google Sheets...");
+
+      // Borrar memoria y almacenamiento local
+      asistencias = [];
+      localStorage.removeItem(KEY_ASISTENCIAS);
+      renderDashboard();
+      renderTabla();
+
+      // Borrar todas las filas en Google Sheets
+      if (GOOGLE_SHEETS_API_URL) {
+        try {
+          await fetch(GOOGLE_SHEETS_API_URL, {
+            method: 'POST',
+            mode: 'no-cors',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify({ action: 'borrarTodo' })
+          });
+          mostrarSyncBanner("Lista completa vaciada con éxito ✔️", 3000);
+        } catch (err) {
+          console.error("Error al vaciar Google Sheets:", err);
+          mostrarSyncBanner("Error al vaciar en Sheets", 3000);
+        }
+      }
     }
 
     async function actualizarSector(id, nuevoSector) {
@@ -652,6 +734,8 @@
         try {
           await fetch(GOOGLE_SHEETS_API_URL, {
             method: 'POST',
+            mode: 'no-cors',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
             body: JSON.stringify({ action: 'actualizarSector', id, sector: nuevoSector })
           });
         } catch (err) {
@@ -759,6 +843,8 @@
         try {
           await fetch(GOOGLE_SHEETS_API_URL, {
             method: 'POST',
+            mode: 'no-cors',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
             body: JSON.stringify({ action: 'guardarConfig', grupos, sectores })
           });
         } catch (err) {
@@ -767,8 +853,8 @@
       }
     }
 
-    function limpiarRegistros() {
-      if (confirm("¿Estás seguro de que deseas borrar todas las asistencias guardadas en este navegador?")) {
+    function limpiarRegistrosLocales() {
+      if (confirm("¿Estás segura de que deseas vaciar únicamente la memoria caché de este navegador?")) {
         asistencias = [];
         localStorage.removeItem(KEY_ASISTENCIAS);
         renderDashboard();
