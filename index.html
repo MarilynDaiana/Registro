@@ -57,9 +57,9 @@
           <p class="text-sm text-slate-500 mt-1">Ingresa tus datos para registrar la jornada</p>
         </div>
 
-        <!-- Alerta de ya registrado hoy -->
-        <div id="alerta-ya-registrado" class="hidden bg-amber-50 border border-amber-200 text-amber-800 rounded-xl p-4 mb-5 text-sm flex items-start space-x-2">
-          <i data-lucide="alert-triangle" class="w-5 h-5 flex-shrink-0 text-amber-600"></i>
+        <!-- Alerta de ya registrado o fuera de rango GPS -->
+        <div id="alerta-registro" class="hidden bg-amber-50 border border-amber-200 text-amber-800 rounded-xl p-4 mb-5 text-sm flex items-start space-x-2">
+          <i data-lucide="alert-triangle" class="w-5 h-5 flex-shrink-0 text-amber-600 mt-0.5"></i>
           <span id="alerta-texto">Ya registraste tu asistencia el día de hoy con este dispositivo o DNI.</span>
         </div>
 
@@ -91,8 +91,8 @@
           </div>
 
           <button type="submit" id="btn-submit-registro"
-            class="w-full py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold rounded-xl shadow-md transition duration-200">
-            Confirmar Asistencia
+            class="w-full py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold rounded-xl shadow-md transition duration-200 flex items-center justify-center space-x-2">
+            <span>Confirmar Asistencia</span>
           </button>
         </form>
 
@@ -138,15 +138,14 @@
               <i data-lucide="refresh-cw" class="w-4 h-4"></i>
               <span>Refrescar</span>
             </button>
-            <button onclick="abrirModalQR()" class="flex items-center space-x-1.5 px-3.5 py-2 bg-slate-800 text-white text-sm font-medium rounded-xl hover:bg-slate-900 transition">
+            <button onclick="abrirModalQR()" class="flex items-center space-x-1.5 px-4 py-2 bg-slate-800 text-white text-sm font-medium rounded-xl hover:bg-slate-900 transition">
               <i data-lucide="qr-code" class="w-4 h-4"></i>
               <span>Generar QR</span>
             </button>
-            <button onclick="exportarExcel()" class="flex items-center space-x-1.5 px-3.5 py-2 bg-emerald-600 text-white text-sm font-medium rounded-xl hover:bg-emerald-700 transition">
+            <button onclick="exportarExcel()" class="flex items-center space-x-1.5 px-4 py-2 bg-emerald-600 text-white text-sm font-medium rounded-xl hover:bg-emerald-700 transition">
               <i data-lucide="download" class="w-4 h-4"></i>
               <span>Excel</span>
             </button>
-            <!-- BOTÓN: Borrar toda la lista -->
             <button onclick="borrarTodaLaLista()" class="flex items-center space-x-1.5 px-3.5 py-2 bg-rose-50 text-rose-700 border border-rose-200 text-sm font-medium rounded-xl hover:bg-rose-100 transition">
               <i data-lucide="trash-2" class="w-4 h-4"></i>
               <span>Borrar Lista</span>
@@ -312,6 +311,13 @@
     // =========================================================================
     const PIN_INICIAL_SOPORTE = "1234"; // Contraseña para supervisor y configuración
     const GOOGLE_SHEETS_API_URL = "https://script.google.com/macros/s/AKfycbxtSDqoQG786Mtr8y583vPlbxk5ZkzA3K5Eqh0jgFaTX62k7Saup7tPpTK2YtOIe3i9Qg/exec";
+
+    // 📍 CONFIGURACIÓN DE GEOLOCALIZACIÓN (SUCURSAL)
+    // Cambia aquí las coordenadas de la sucursal y el radio de distancia permitido
+    const VALIDAR_UBICACION = true;       // true = activa GPS / false = desactiva para pruebas libres
+    const SUCURSAL_LATITUD = -34.6037;    // Reemplaza por la latitud de tu sucursal Vital
+    const SUCURSAL_LONGITUD = -58.3816;   // Reemplaza por la longitud de tu sucursal Vital
+    const RADIO_MAXIMO_METROS = 200;      // Distancia máxima en metros permitida para fichar
     // =========================================================================
 
     const DEFAULT_GRUPOS = ['jad', 'sam', 'lad', 'efectivo', 'clarkista', 'eventual', 'otro', 'hs extra'];
@@ -470,6 +476,42 @@
       }
     }
 
+    // ==========================================
+    // CÁLCULO DE DISTANCIA POR GPS (HAVERSINE)
+    // ==========================================
+    function calcularDistanciaMetros(lat1, lon1, lat2, lon2) {
+      const R = 6371e3; // Radio de la Tierra en metros
+      const rad = Math.PI / 180;
+      const dLat = (lat2 - lat1) * rad;
+      const dLon = (lon2 - lon1) * rad;
+      const a = 
+        Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+        Math.cos(lat1 * rad) * Math.cos(lat2 * rad) * 
+        Math.sin(dLon / 2) * Math.sin(dLon / 2);
+      const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+      return R * c; // Distancia en metros
+    }
+
+    function obtenerPosicionActual() {
+      return new Promise((resolve, reject) => {
+        if (!navigator.geolocation) {
+          reject(new Error("Tu dispositivo no soporta geolocalización."));
+          return;
+        }
+        navigator.geolocation.getCurrentPosition(
+          pos => resolve(pos.coords),
+          err => {
+            let msg = "No se pudo obtener la ubicación.";
+            if (err.code === 1) msg = "Debes permitir el acceso a la ubicación (GPS) para registrar tu asistencia.";
+            else if (err.code === 2) msg = "Señal de ubicación no disponible. Activa el GPS.";
+            else if (err.code === 3) msg = "Tiempo de espera agotado al obtener el GPS.";
+            reject(new Error(msg));
+          },
+          { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+        );
+      });
+    }
+
     // Helper para comparar fechas flexiblemente
     function esFechaHoy(fechaItem) {
       if (!fechaItem) return false;
@@ -479,28 +521,57 @@
       return strFecha.startsWith(hoyISO) || strFecha.includes(hoyLocal) || strFecha === hoyISO;
     }
 
-    // Guardar Asistencia
+    // Guardar Asistencia (Con validación GPS integrada)
     async function guardarAsistencia(e) {
       e.preventDefault();
+      const alertaBox = document.getElementById('alerta-registro');
+      const alertaTexto = document.getElementById('alerta-texto');
+      const btnSubmit = document.getElementById('btn-submit-registro');
+      alertaBox.classList.add('hidden');
+
       const dni = document.getElementById('input-dni').value.trim();
       const nombre = document.getElementById('input-nombre').value.trim();
       const celular = document.getElementById('input-celular').value.trim();
       const grupo = document.getElementById('select-grupo').value;
       const hoy = new Date().toISOString().slice(0, 10);
 
-      // Validación local preliminar
+      // 1. Validación de registro único por día
       const yaRegistradoDni = asistencias.some(a => String(a.dni) === dni && esFechaHoy(a.fecha));
       const yaRegistradoLocal = localStorage.getItem('asistio_' + hoy + '_' + dni);
 
       if (yaRegistradoDni || yaRegistradoLocal) {
-        document.getElementById('alerta-texto').innerText = "Ya registraste tu asistencia el día de hoy con este dispositivo o DNI.";
-        document.getElementById('alerta-ya-registrado').classList.remove('hidden');
+        alertaTexto.innerText = "Ya registraste tu asistencia el día de hoy con este dispositivo o DNI.";
+        alertaBox.classList.remove('hidden');
         return;
       }
 
-      const btnSubmit = document.getElementById('btn-submit-registro');
+      // 2. Validación por GPS
+      if (VALIDAR_UBICACION) {
+        btnSubmit.disabled = true;
+        btnSubmit.innerHTML = `<span>Verificando ubicación GPS...</span>`;
+
+        try {
+          const coords = await obtenerPosicionActual();
+          const distancia = calcularDistanciaMetros(coords.latitude, coords.longitude, SUCURSAL_LATITUD, SUCURSAL_LONGITUD);
+
+          if (distancia > RADIO_MAXIMO_METROS) {
+            alertaTexto.innerText = `Acceso denegado: Te encuentras a ${Math.round(distancia)} metros de la sucursal. Debes estar dentro de las instalaciones (máximo ${RADIO_MAXIMO_METROS}m) para confirmar asistencia.`;
+            alertaBox.classList.remove('hidden');
+            btnSubmit.disabled = false;
+            btnSubmit.innerHTML = `<span>Confirmar Asistencia</span>`;
+            return;
+          }
+        } catch (geoErr) {
+          alertaTexto.innerText = geoErr.message;
+          alertaBox.classList.remove('hidden');
+          btnSubmit.disabled = false;
+          btnSubmit.innerHTML = `<span>Confirmar Asistencia</span>`;
+          return;
+        }
+      }
+
       btnSubmit.disabled = true;
-      btnSubmit.innerText = "Enviando...";
+      btnSubmit.innerHTML = `<span>Registrando asistencia...</span>`;
 
       const ahora = new Date();
       const nuevoRegistro = {
@@ -520,9 +591,7 @@
           await fetch(GOOGLE_SHEETS_API_URL, {
             method: 'POST',
             mode: 'no-cors',
-            headers: {
-              'Content-Type': 'text/plain;charset=utf-8'
-            },
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
             body: JSON.stringify(nuevoRegistro)
           });
         } catch (err) {
@@ -536,7 +605,7 @@
 
       document.getElementById('form-asistencia').classList.add('hidden');
       document.getElementById('mensaje-exito').classList.remove('hidden');
-      document.getElementById('alerta-ya-registrado').classList.add('hidden');
+      alertaBox.classList.add('hidden');
 
       renderDashboard();
       renderTabla();
@@ -549,7 +618,6 @@
         asistenciasHoy = asistencias;
       }
       
-      // --- 1. Dashboard de Grupos ---
       const conteoGrupos = {};
       grupos.forEach(g => conteoGrupos[g.toLowerCase()] = 0);
       asistenciasHoy.forEach(a => {
@@ -571,7 +639,6 @@
         </div>
       `).join('');
 
-      // --- 2. Dashboard de Sectores ---
       const conteoSectores = {};
       sectores.forEach(s => conteoSectores[s.toLowerCase()] = 0);
       asistenciasHoy.forEach(a => {
@@ -660,19 +727,15 @@
     // ACCIONES DE BORRADO (INDIVIDUAL Y TOTAL)
     // ==========================================
 
-    // 1. Borrar Fila Individual (Local + Google Sheets)
     async function eliminarFilaIndividual(id, nombre) {
       if (!confirm(`¿Estás segura de borrar la asistencia de "${nombre}"?`)) return;
-
       mostrarSyncBanner(`Eliminando a ${nombre}...`);
 
-      // Eliminar del estado local inmediatamente
       asistencias = asistencias.filter(a => String(a.id) !== String(id));
       localStorage.setItem(KEY_ASISTENCIAS, JSON.stringify(asistencias));
       renderDashboard();
       renderTabla(document.getElementById('buscador').value);
 
-      // Eliminar de Google Sheets
       if (GOOGLE_SHEETS_API_URL) {
         try {
           await fetch(GOOGLE_SHEETS_API_URL, {
@@ -689,7 +752,6 @@
       }
     }
 
-    // 2. Borrar Toda la Lista (Local + Google Sheets)
     async function borrarTodaLaLista() {
       const total = asistencias.length;
       if (total === 0) {
@@ -701,14 +763,11 @@
       if (!confirmar) return;
 
       mostrarSyncBanner("Vaciando registros en Google Sheets...");
-
-      // Borrar memoria y almacenamiento local
       asistencias = [];
       localStorage.removeItem(KEY_ASISTENCIAS);
       renderDashboard();
       renderTabla();
 
-      // Borrar todas las filas en Google Sheets
       if (GOOGLE_SHEETS_API_URL) {
         try {
           await fetch(GOOGLE_SHEETS_API_URL, {
